@@ -30,11 +30,14 @@ def signal_handler(sig_num: int, frame):
     global bridge_mqtt_to_kafka
 
     # Stop oggetto bridge MQTT to Kafka
-    bridge_mqtt_to_kafka.stop_bridge()
+    error = bridge_mqtt_to_kafka.stop_bridge()
 
     # Terminazione
     print(f"Esecuzione interrotta dal segnale {sig_name}")
-    sys.exit(0)
+    if error is False:
+        sys.exit(0)
+    else:
+        sys.exit(-101)
 
 
 # Oggetto Bridge MQTT to Kafka - permette di avviare un MQTT consumer che recepisce i messaggi provenienti dal broker
@@ -333,11 +336,12 @@ class BridgeMQTTKafka:
             self._forward_message(mqtt_userdata=userdata, userdata_dimension=last, message=msg, message_payload=payload, fwd_topic=kafka_topic, fwd_processing_topic=flink_kafka_topic, dup_flag=msg.dup)
 
     # Stop method - prevede lo stop del bridge a seguito della ricezione di un segnale SIGINT (CTRL+C), per una 
-    # graceful disconnection viene eseguito il metodo disconnect(.) per la disconnessione dal broker MQTT, la chiusura
+    # 'graceful disconnection' viene eseguito il metodo disconnect(.) per la disconnessione dal broker MQTT, la chiusura
     # del producer e dell'admin Kafka, inoltre viene stampato a video un messaggio di informazione
-    def stop_bridge(self):
+    def stop_bridge(self) -> bool:
         close_timeout = 5
         flush_timeout = 2.5
+        error = None
 
         # Disconnessione dal broker MQTT
         mqtt_error = self.get_mqtt_client().disconnect()
@@ -358,9 +362,15 @@ class BridgeMQTTKafka:
                 admin_error = error
                 sys.stderr.write(f"{error}\n")
 
-        # Predisposizione variabili necessarie a determinare il successo o meno delle operazioni di disconnessione
+        # Predisposizione variabili necessarie a determinare il successo o meno delle operazioni di disconnessione e
+        # predisposizione del flag dedito a indicare l'accadimento di un errore o meno
         mqtt_success = mqtt_error == MQTTErrorCode.MQTT_ERR_SUCCESS
         kafka_success = producer_error is None and admin_error is None
+        error = mqtt_success is False or kafka_success is False
+
+        # Stampa a video codice di errore MQTT in caso di errore per migliore comprensione
+        if not mqtt_success:
+            sys.stderr.write(f"\nErrore disconnessione MQTT con codice: {mqtt_error}")
 
         # Definizione e stampa messaggio di uscita
         if mqtt_success and kafka_success:
@@ -371,6 +381,9 @@ class BridgeMQTTKafka:
             print("\nConnessione al broker Kafka interrotta, e connessione al broker MQTT cessata senza successo\n")
         else:
             print("\nCessazione connessioni al broker Kafka e al broker MQTT fallite entrambi\n")
+            
+        # Restituzione info su eventuali errori avvenuti durante le operazioni di 'graceful disconnection'
+        return error
 
 
 # Check CMD Line Arguments - verifica dei parametri passati da linea di comando, in particolare relativi a host e porta
